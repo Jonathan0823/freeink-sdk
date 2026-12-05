@@ -154,6 +154,14 @@ int main() {
     r = get("http://a/f", sink());
     assert(r.complete && body == "ok" && FakeNet::hosts()[1] == "b");
   }
+  // A cut framing header fails instead of parsing its prefix: 4100 leading zeroes would leave Content-Length 0.
+  {
+    const std::string longLength =
+        "HTTP/1.1 200 OK\r\nContent-Length: " + std::string(4100, '0') + "1000\r\n\r\n" + std::string(1000, 'b');
+    reset({longLength.c_str()});
+    r = get("http://a/f", sink());
+    assert(r.status == -1 && !r.complete && body.empty());
+  }
   // The status line keeps its cap.
   {
     const std::string longStatus = "HTTP/1.1 200 " + std::string(5000, 'x') + "\r\nContent-Length: 0\r\n\r\n";

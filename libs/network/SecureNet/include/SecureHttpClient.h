@@ -248,7 +248,8 @@ class SecureHttpClient {
       bool headersComplete = false;
       size_t headerBytes = 0;
       std::string transferEncoding;
-      while (readLine(*_conn, line, headerDeadline, shouldAbort, /*truncate=*/true)) {
+      bool truncated = false;
+      while (readLine(*_conn, line, headerDeadline, shouldAbort, &truncated)) {
         if (line.empty()) {
           headersComplete = true;
           break;
@@ -265,6 +266,12 @@ class SecureHttpClient {
         while (!value.empty() && value.front() == ' ') value.erase(value.begin());
         std::transform(name.begin(), name.end(), name.begin(),
                        [](unsigned char c) { return static_cast<char>(tolower(c)); });
+        // A truncated value is only safe to keep for headers nothing parses: a cut framing or redirect
+        // header would be read as its prefix (a Content-Length of 1 instead of 1000).
+        if (truncated && isFramingHeader(name)) {
+          closeConnection();
+          return -1;
+        }
         _responseHeaders.push_back(Header{name, value});
         if (name == "content-length") {
           _contentLength = static_cast<size_t>(strtoul(value.c_str(), nullptr, 10));
@@ -530,14 +537,20 @@ class SecureHttpClient {
     return true;
   }
 
+  // Headers whose values drive framing or redirects; these must never be parsed from a truncated line.
+  static bool isFramingHeader(const std::string& name) {
+    return name == "content-length" || name == "transfer-encoding" || name == "location" || name == "content-range";
+  }
+
   // Reads one CRLF-terminated line (CR stripped). Returns false on timeout or a
   // closed connection with no pending data. An over-long line fails too, unless
-  // truncate is set: then its first MAX_LINE bytes are kept and the rest is
-  // read and dropped. Header lines use that, since servers send policy headers
-  // past MAX_LINE (github.com's Content-Security-Policy is over 4 KB).
+  // truncated is given: then its first MAX_LINE bytes are kept, the rest is
+  // read and dropped, and *truncated says so. Header lines use that, since servers
+  // send policy headers past MAX_LINE (github.com's Content-Security-Policy is over 4 KB).
   bool readLine(Client& c, std::string& line, unsigned long deadline, const AbortCallback& shouldAbort = nullptr,
-                const bool truncate = false) {
+                bool* truncated = nullptr) {
     line.clear();
+    if (truncated) *truncated = false;
     while (static_cast<int32_t>(millis() - deadline) < 0) {
       if (isAborted(shouldAbort)) return false;
       while (c.available() > 0) {
@@ -548,7 +561,8 @@ class SecureHttpClient {
           return true;
         }
         if (line.size() >= MAX_LINE) {
-          if (!truncate) return false;
+          if (!truncated) return false;
+          *truncated = true;
           continue;
         }
         line += static_cast<char>(ch);
@@ -611,7 +625,8 @@ class SecureHttpClient {
       const unsigned long size = strtoul(sizeText.c_str(), &parseEnd, 16);
       if (parseEnd == sizeText.c_str()) return false;
       if (size == 0) {
-        while (readLine(c, line, millis() + _timeoutMs, shouldAbort, /*truncate=*/true) && !line.empty()) {
+        bool trailerTruncated = false;  // trailers are drained, never parsed, so a cut one is harmless
+        while (readLine(c, line, millis() + _timeoutMs, shouldAbort, &trailerTruncated) && !line.empty()) {
         }
         return !_aborted;
       }
