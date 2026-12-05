@@ -145,6 +145,23 @@ int main() {
   // Credentials stay with the starting origin: sent to a, withheld from b.
   assert(sentAuth(0) && !sentAuth(1));
 
+  // A header line past MAX_LINE is cut, not fatal: github.com sends a 4 KB+
+  // Content-Security-Policy on its release-download redirect.
+  {
+    const std::string longHeader = "HTTP/1.1 302 Found\r\nContent-Security-Policy: " + std::string(5000, 'x') +
+                                   "\r\nLocation: http://b/g\r\nContent-Length: 0\r\n\r\n";
+    reset({longHeader.c_str(), "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"});
+    r = get("http://a/f", sink());
+    assert(r.complete && body == "ok" && FakeNet::hosts()[1] == "b");
+  }
+  // The status line keeps its cap.
+  {
+    const std::string longStatus = "HTTP/1.1 200 " + std::string(5000, 'x') + "\r\nContent-Length: 0\r\n\r\n";
+    reset({longStatus.c_str()});
+    r = get("http://a/f", sink());
+    assert(r.status == -1 && !r.complete);
+  }
+
   // A same-origin redirect (another path on the same host) keeps them.
   reset({"HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n",
          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"});

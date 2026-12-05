@@ -248,7 +248,7 @@ class SecureHttpClient {
       bool headersComplete = false;
       size_t headerBytes = 0;
       std::string transferEncoding;
-      while (readLine(*_conn, line, headerDeadline, shouldAbort)) {
+      while (readLine(*_conn, line, headerDeadline, shouldAbort, /*truncate=*/true)) {
         if (line.empty()) {
           headersComplete = true;
           break;
@@ -530,9 +530,13 @@ class SecureHttpClient {
     return true;
   }
 
-  // Reads one CRLF-terminated line (CR stripped). Returns false on timeout, a
-  // closed connection with no pending data, or an over-long line.
-  bool readLine(Client& c, std::string& line, unsigned long deadline, const AbortCallback& shouldAbort = nullptr) {
+  // Reads one CRLF-terminated line (CR stripped). Returns false on timeout or a
+  // closed connection with no pending data. An over-long line fails too, unless
+  // truncate is set: then its first MAX_LINE bytes are kept and the rest is
+  // read and dropped. Header lines use that, since servers send policy headers
+  // past MAX_LINE (github.com's Content-Security-Policy is over 4 KB).
+  bool readLine(Client& c, std::string& line, unsigned long deadline, const AbortCallback& shouldAbort = nullptr,
+                const bool truncate = false) {
     line.clear();
     while (static_cast<int32_t>(millis() - deadline) < 0) {
       if (isAborted(shouldAbort)) return false;
@@ -543,7 +547,10 @@ class SecureHttpClient {
           if (!line.empty() && line.back() == '\r') line.pop_back();
           return true;
         }
-        if (line.size() >= MAX_LINE) return false;
+        if (line.size() >= MAX_LINE) {
+          if (!truncate) return false;
+          continue;
+        }
         line += static_cast<char>(ch);
       }
       if (!c.connected() && c.available() == 0) return false;
@@ -604,7 +611,7 @@ class SecureHttpClient {
       const unsigned long size = strtoul(sizeText.c_str(), &parseEnd, 16);
       if (parseEnd == sizeText.c_str()) return false;
       if (size == 0) {
-        while (readLine(c, line, millis() + _timeoutMs, shouldAbort) && !line.empty()) {
+        while (readLine(c, line, millis() + _timeoutMs, shouldAbort, /*truncate=*/true) && !line.empty()) {
         }
         return !_aborted;
       }
