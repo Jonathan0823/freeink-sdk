@@ -993,6 +993,10 @@ public:
   // it active and it renders with its StateActive style).
   bool touchActive() const { return interactions_.activeIndex() >= 0; }
 
+  // Drops the held contact's binding when the layout it was bound to goes
+  // away (see InteractionBuffer::cancelContact).
+  void cancelTouch() { interactions_.cancelContact(); }
+
   bool hitPublished(int16_t x, int16_t y, ActionId action,
                     Interaction &out) const {
     return interactions_.hitPublished(x, y, action, out);

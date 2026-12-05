@@ -454,6 +454,18 @@ void testDragRouting() {
   tapRelease.touchY = 20;
   CHECK_EQ(buffer.route(tapRelease).dragPermille, 750);
 
+  // A cancelled contact (the layout went away mid-drag) routes nothing until
+  // its release, and the release commits nothing either: neither the stale
+  // drag nor a tap at the release point.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).action, 1);
+  buffer.cancelContact();
+  CHECK_EQ(buffer.activeIndex(), -1);
+  CHECK(!buffer.route(contactAt(150, 20)));
+  CHECK(!buffer.route(tapRelease));
+  // The next contact routes normally again.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).dragPermille, 500);
+  CHECK_EQ(buffer.route(tapRelease).dragPermille, 500);
+
   // The landing point decides, not the live one: a contact beginning off the
   // slider never grabs it, however far it then travels across it. The button
   // it landed on is not bound either — InputDrag is not part of the InputTouch
