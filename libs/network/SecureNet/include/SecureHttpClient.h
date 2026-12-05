@@ -551,9 +551,15 @@ class SecureHttpClient {
                 bool* truncated = nullptr) {
     line.clear();
     if (truncated) *truncated = false;
+    uint32_t consumed = 0;
     while (static_cast<int32_t>(millis() - deadline) < 0) {
       if (isAborted(shouldAbort)) return false;
       while (c.available() > 0) {
+        // A peer streaming an endless line keeps this loop fed: honour the
+        // deadline and abort here too, not only between reads.
+        if ((++consumed & 63) == 0 && (static_cast<int32_t>(millis() - deadline) >= 0 || isAborted(shouldAbort))) {
+          return false;
+        }
         const int ch = c.read();
         if (ch < 0) break;
         if (ch == '\n') {

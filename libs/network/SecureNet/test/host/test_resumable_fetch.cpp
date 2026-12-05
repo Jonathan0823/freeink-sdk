@@ -162,6 +162,18 @@ int main() {
     r = get("http://a/f", sink());
     assert(r.status == -1 && !r.complete && body.empty());
   }
+  // An endless header line still times out: the drain stops near the 1 s deadline
+  // instead of reading the whole stream.
+  {
+    const std::string endless = "HTTP/1.1 200 OK\r\nX-Pad: " + std::string(20000, 'x');
+    reset({endless.c_str()});
+    FakeNet::msPerRead() = 1;
+    const unsigned long start = fakeNow();
+    r = get("http://a/f", sink());
+    const unsigned long spent = fakeNow() - start;
+    FakeNet::msPerRead() = 0;
+    assert(r.status == -1 && !r.complete && spent < 2000);
+  }
   // The status line keeps its cap.
   {
     const std::string longStatus = "HTTP/1.1 200 " + std::string(5000, 'x') + "\r\nContent-Length: 0\r\n\r\n";
