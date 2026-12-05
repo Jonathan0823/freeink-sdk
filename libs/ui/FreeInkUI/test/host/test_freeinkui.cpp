@@ -466,6 +466,14 @@ void testDragRouting() {
   CHECK_EQ(buffer.route(contactAt(100, 20)).dragPermille, 500);
   CHECK_EQ(buffer.route(tapRelease).dragPermille, 500);
 
+  // A cancelled contact whose release the host could not route (its gate was
+  // closed) must not swallow the next contact.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).action, 1);
+  buffer.cancelContact();
+  buffer.endContactUnrouted();
+  CHECK_EQ(buffer.route(contactAt(150, 20)).dragPermille, 750);
+  CHECK_EQ(buffer.route(tapRelease).dragPermille, 750);
+
   // The landing point decides, not the live one: a contact beginning off the
   // slider never grabs it, however far it then travels across it. The button
   // it landed on is not bound either — InputDrag is not part of the InputTouch

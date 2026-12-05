@@ -1177,6 +1177,16 @@ public:
       discardUntilRelease_ = true;
   }
 
+  // A release the host could not route (its routing gate was closed) still
+  // ends the contact: without this a cancelled contact would swallow the
+  // next touch as well.
+  void endContactUnrouted() {
+    active_ = -1;
+    lastDragX_ = -1;
+    contactHeld_ = false;
+    discardUntilRelease_ = false;
+  }
+
   // Tap flash: mark one action/value for the frame(s) that follow a
   // dispatched tap, so the tapped element paints a gray acknowledgment (the
   // focused style's light-gray dither) in the same refresh that shows the
