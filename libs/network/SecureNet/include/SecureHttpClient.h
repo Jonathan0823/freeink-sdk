@@ -266,12 +266,15 @@ class SecureHttpClient {
         while (!value.empty() && value.front() == ' ') value.erase(value.begin());
         std::transform(name.begin(), name.end(), name.begin(),
                        [](unsigned char c) { return static_cast<char>(tolower(c)); });
-        // A truncated value is only safe to keep for headers nothing parses: a cut framing or redirect
-        // header would be read as its prefix (a Content-Length of 1 instead of 1000).
+        // A cut framing or redirect header would be read as its prefix (a Content-Length
+        // of 1 instead of 1000), so the response fails.
         if (truncated && isFramingHeader(name)) {
           closeConnection();
           return -1;
         }
+        // Any other cut header is dropped, not stored: callers (the plugin relay
+        // forwards Set-Cookie) must never see a prefix as the complete value.
+        if (truncated) continue;
         _responseHeaders.push_back(Header{name, value});
         if (name == "content-length") {
           _contentLength = static_cast<size_t>(strtoul(value.c_str(), nullptr, 10));

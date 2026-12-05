@@ -154,6 +154,19 @@ int main() {
     r = get("http://a/f", sink());
     assert(r.complete && body == "ok" && FakeNet::hosts()[1] == "b");
   }
+  // Other cut headers are dropped, never exposed as a complete value (a cut Set-Cookie
+  // would hand plugins a broken session token).
+  {
+    const std::string longCookie = "HTTP/1.1 200 OK\r\nSet-Cookie: session=" + std::string(5000, 'c') +
+                                   "\r\nX-Next: kept\r\nContent-Length: 2\r\n\r\nok";
+    reset({longCookie.c_str()});
+    freeink::SecureHttpClient http;
+    assert(http.begin("http://a/f"));
+    http.setReuse(false);
+    assert(http.GET() == 200);
+    assert(http.getHeader("set-cookie").empty() && http.getHeader("x-next") == "kept");
+    for (const auto& h : http.getHeaders()) assert(h.first != "set-cookie");
+  }
   // A cut framing header fails instead of parsing its prefix: 4100 leading zeroes would leave Content-Length 0.
   {
     const std::string longLength =
