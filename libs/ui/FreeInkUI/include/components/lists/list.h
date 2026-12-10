@@ -187,6 +187,10 @@ struct ListProps {
   int16_t rowPaddingY = -1;
   // Draw toggle rows as outlined boxes with an inset fill when checked.
   bool toggleCheckbox = false;
+  // Vertically center the toggle on the whole row (label + subtitle), like
+  // the icon, instead of on the label's title band. Off by default: settings
+  // rows keep the switch level with their title.
+  bool toggleCenterOnRow = false;
 };
 
 // Stateful companion to the immediate-mode list helpers in FreeInkUICore.h:
@@ -844,9 +848,10 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       const int16_t togX = props.rtl
           ? static_cast<int16_t>(band.x + props.valueInset)
           : static_cast<int16_t>(band.x + band.width - togW - props.valueInset);
+      const Rect &togSpan = props.toggleCenterOnRow ? content : band;
       Rect toggleRect{
           togX,
-          static_cast<int16_t>(band.y + (band.height - togH) / 2), togW, togH};
+          static_cast<int16_t>(togSpan.y + (togSpan.height - togH) / 2), togW, togH};
       // The switch draws in row-foreground ink with the foreground's opposite
       // as "paper", so it inverts along with the row when selected.
       const Paint fg = style.foreground;

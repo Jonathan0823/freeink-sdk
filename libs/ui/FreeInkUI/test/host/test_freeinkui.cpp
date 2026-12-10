@@ -1954,6 +1954,45 @@ void testListRtlMirrorsToggleSide() {
   CHECK_EQ(rtlDraw.ops[1].rect.x, 4);             // left edge (band.x + valueInset) in RTL
 }
 
+// With a subtitle the switch follows the title band by default; with
+// toggleCenterOnRow it sits in the middle of the whole row, like the icon.
+void testListToggleCenterOnRow() {
+  ListItem item{};
+  item.label = "Read";
+  item.subtitle = "3 day streak";
+  item.toggle = true;
+
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.rowHeight = 80;
+  props.toggleWidth = 38;
+  props.toggleHeight = 18;
+  props.sidePadding = 0;
+
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  auto toggleY = [&](bool centerOnRow, int16_t &rowY, int16_t &rowH) {
+    props.toggleCenterOnRow = centerOnRow;
+    FakeDrawTarget draw;
+    InteractionBuffer<4> interactions;
+    Frame<4> frame(draw, device, input, interactions);
+    list(frame, Rect{0, 0, 480, 200}, props);
+    CHECK(draw.opCount >= 2);
+    rowY = draw.ops[0].rect.y;
+    rowH = draw.ops[0].rect.height;
+    // The toggle track is the first Fill after the row background fill.
+    CHECK_EQ(draw.ops[1].kind, FakeDrawTarget::Op::Fill);
+    CHECK_EQ(draw.ops[1].rect.height, 18);
+    return draw.ops[1].rect.y;
+  };
+  int16_t rowY = 0, rowH = 0;
+  const int16_t bandY = toggleY(false, rowY, rowH);
+  const int16_t centeredY = toggleY(true, rowY, rowH);
+  CHECK_EQ(centeredY, static_cast<int16_t>(rowY + (rowH - 18) / 2));
+  CHECK(bandY < centeredY);  // the title band sits above the subtitle
+}
+
 void testButtonRegistersExpandedHit() {
   FakeDrawTarget draw;
   DeviceContext device = makeDevice();
@@ -6140,6 +6179,7 @@ int main() {
   testListCanUseFullTitleWidthWithShortValue();
   testListRtlMirrorsIconAndValueSides();
   testListRtlMirrorsToggleSide();
+  testListToggleCenterOnRow();
   testButtonRegistersExpandedHit();
   testProgressBarClamps();
   testBatteryIndicator();
