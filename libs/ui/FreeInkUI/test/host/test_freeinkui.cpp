@@ -4470,6 +4470,34 @@ void testHeaderLeadingButton() {
   CHECK_EQ(plain.count(), 0u);
 }
 
+void testHeaderTrailingClearsSharedBattery() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+
+  const auto trailingRect = [&](const int16_t stripHeight) {
+    InteractionBuffer<8> interactions;
+    Frame<8> frame(draw, device, input, interactions);
+    HeaderProps props;
+    props.title = "Library";
+    props.trailingIcon = lucideDeleteIcon28();
+    props.trailingAction = 600;
+    props.trailingSize = 40;
+    props.minTouchSize = 0;
+    props.status.showBattery = true;
+    props.status.battery.glyphWidth = 30;
+    props.status.stripHeight = stripHeight;
+    header(frame, Rect{0, 0, 480, 56}, props);
+    CHECK_EQ(interactions.count(), 1u);
+    return interactions.data()[0].rect;
+  };
+
+  // Battery in the headroom above the row: the button keeps the right edge.
+  CHECK_EQ(trailingRect(0).right(), static_cast<int16_t>(480 - 12));
+  // One-row band: the button sits left of the battery (inset 6 + 32 reserve + 8 gap).
+  CHECK(trailingRect(56).right() <= static_cast<int16_t>(480 - 6 - 32 - 8));
+}
+
 void testScreenKeyboardUsesResponsiveHeight() {
   FakeDrawTarget draw;
   DeviceContext device{800, 480};
@@ -6162,6 +6190,7 @@ int main() {
   testTouchHoldRouter();
   testKeyboardBottomHitOverflow();
   testHeaderLeadingButton();
+  testHeaderTrailingClearsSharedBattery();
   testScreenKeyboardUsesResponsiveHeight();
   testResponsiveKeyboardSizing();
   testKeyboardTypography();
