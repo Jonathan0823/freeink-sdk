@@ -697,11 +697,21 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       Rect headerRow{static_cast<int16_t>(rowArea.x + sidePad), cursorY,
                      static_cast<int16_t>(rowArea.width - sidePad * 2),
                      headerLh};
-      frame.target().text(headerRow, item.sectionHeading, props.headerText);
       if (item.sectionValue && item.sectionValue[0]) {
+        // The value keeps the right edge; the heading gets what is left of
+        // the row, so neither a right-aligned nor a long heading runs into it.
         TextStyle valueStyle = props.headerText;
         valueStyle.align = TextAlign::Right;
+        const int16_t valueW = frame.target()
+                                   .measureText(valueStyle.font, item.sectionValue, valueStyle)
+                                   .width;
+        int16_t headingW = static_cast<int16_t>(headerRow.width - valueW - props.textGap);
+        if (headingW < 0) headingW = 0;
+        frame.target().text(Rect{headerRow.x, headerRow.y, headingW, headerRow.height},
+                            item.sectionHeading, props.headerText);
         frame.target().text(headerRow, item.sectionValue, valueStyle);
+      } else {
+        frame.target().text(headerRow, item.sectionHeading, props.headerText);
       }
       if (props.headerUnderline) {
         frame.target().fill(Rect{headerRow.x,
@@ -854,6 +864,8 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     // the icon -- computed below via labelX once the slot width is known.
     int16_t labelX = band.x;
     int16_t availW = band.width;
+    // Width a row-centered toggle takes from the subtitle line beside it.
+    int16_t subtitleReserve = 0;
     if (item.toggle) {
       const int16_t togW = props.toggleWidth < 18 ? 18 : props.toggleWidth;
       const int16_t togH = props.toggleHeight < 12 ? 12 : props.toggleHeight;
@@ -898,6 +910,8 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       }
       availW = static_cast<int16_t>(availW - togW - props.valueInset - props.textGap);
       if (props.rtl) labelX = static_cast<int16_t>(band.x + band.width - availW);
+      if (props.toggleCenterOnRow)
+        subtitleReserve = static_cast<int16_t>(togW + props.valueInset + props.textGap);
     } else if (item.value) {
       TextStyle valueStyle = textStyleWithForeground(props.valueText, style.foreground);
       valueStyle.align = props.rtl ? TextAlign::Left : TextAlign::Right;
@@ -922,9 +936,13 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     if (item.subtitle) {
       frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
                           labelStyle);
+      const int16_t subW = static_cast<int16_t>(content.width - subtitleReserve);
+      const int16_t subX = props.rtl
+          ? static_cast<int16_t>(content.x + subtitleReserve)
+          : content.x;
       frame.target().text(
-          Rect{content.x, static_cast<int16_t>(band.y + band.height),
-               content.width, subH},
+          Rect{subX, static_cast<int16_t>(band.y + band.height),
+               subW, subH},
           item.subtitle,
           textStyleWithForeground(
               [&] { TextStyle s = props.subtitleText; s.bold = s.bold || item.subtitleBold; return s; }(),

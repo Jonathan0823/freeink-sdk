@@ -233,6 +233,12 @@ void header(Frame<MaxInteractions>& frame, Rect rect, const HeaderProps& props) 
     }
     if (!centeredTitle) {
       content.width = static_cast<int16_t>(content.width - btnW - (hasAdjacentTrailing ? btnH + 4 : 0) - 8);
+      // Beside a battery the buttons sit further left than that: end the
+      // title 8 px before the leftmost one.
+      const int16_t buttonsLeft =
+          static_cast<int16_t>(trailingAnchor - btnW - (hasAdjacentTrailing ? btnH + 4 : 0));
+      const int16_t maxWidth = static_cast<int16_t>(buttonsLeft - 8 - content.x);
+      if (maxWidth < content.width) content.width = maxWidth < 0 ? 0 : maxWidth;
     }
   }
 

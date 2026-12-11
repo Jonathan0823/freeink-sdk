@@ -167,6 +167,26 @@ int main() {
     assert(http.getHeader("set-cookie").empty() && http.getHeader("x-next") == "kept");
     for (const auto& h : http.getHeaders()) assert(h.first != "set-cookie");
   }
+  // A cut duplicate still makes the header ambiguous: getUniqueHeader must not
+  // return the short value as if it were the only one.
+  {
+    const std::string cutDuplicate =
+        "HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=Book.epub\r\nContent-Disposition: " +
+        std::string(5000, 'd') + "\r\nContent-Length: 0\r\n\r\n";
+    reset({cutDuplicate.c_str()});
+    freeink::SecureHttpClient http;
+    assert(http.begin("http://a/f"));
+    http.setReuse(false);
+    assert(http.GET() == 200);
+    assert(http.getUniqueHeader("content-disposition") == nullptr);
+    for (const auto& h : http.getHeaders()) assert(h.second.size() < 5000);
+    // The next request starts clean.
+    reset({"HTTP/1.1 200 OK\r\nContent-Disposition: inline\r\nContent-Length: 0\r\n\r\n"});
+    assert(http.begin("http://a/g"));
+    assert(http.GET() == 200);
+    const auto* value = http.getUniqueHeader("content-disposition");
+    assert(value && *value == "inline");
+  }
   // A cut framing header fails instead of parsing its prefix: 4100 leading zeroes would leave Content-Length 0.
   {
     const std::string longLength =

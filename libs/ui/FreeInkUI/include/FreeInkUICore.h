@@ -1173,7 +1173,8 @@ public:
   void cancelContact() {
     active_ = -1;
     lastDragX_ = -1;
-    if (contactHeld_)
+    // A press-only contact (touchPressed without touchHeld) is down too.
+    if (contactHeld_ || contactPressed_)
       discardUntilRelease_ = true;
   }
 
@@ -1184,6 +1185,7 @@ public:
     active_ = -1;
     lastDragX_ = -1;
     contactHeld_ = false;
+    contactPressed_ = false;
     discardUntilRelease_ = false;
   }
 
@@ -1218,6 +1220,8 @@ private:
   int16_t active_ = -1;
   // Mirrors the last routed frame's contact, so its opening frame is visible.
   bool contactHeld_ = false;
+  // A contact reported by touchPressed and not yet released.
+  bool contactPressed_ = false;
   // Last x a bound drag dispatched from, -1 until the contact drags. A
   // released drag commits from here: the release edge itself carries either
   // the tap classifier's touch-DOWN point (contacts under the swipe
@@ -1308,17 +1312,25 @@ private:
                        interaction.state};
   }
 
-  ActionEvent routeAgainst(uint8_t slot, const InputSnapshot &input) {
+  ActionEvent routeAgainst(uint8_t slot, const InputSnapshot &frameInput) {
     ActionEvent event{};
     const size_t slotCount = count_[slot];
 
-    // A contact cancelled mid-gesture routes nothing, release included.
+    // A contact cancelled mid-gesture routes no touch, release included; the
+    // buttons and focus keys in the same frame still route.
+    InputSnapshot input = frameInput;
     if (discardUntilRelease_) {
       if (input.touchReleased) {
         discardUntilRelease_ = false;
         contactHeld_ = false;
+        contactPressed_ = false;
       }
-      return event;
+      input.touchReleased = false;
+      input.touchPressed = false;
+      input.touchHeld = false;
+      input.longPress = false;
+      input.swipeLeft = false;
+      input.swipeRight = false;
     }
 
     // touchPressed is gated on the contact first reading as a tap, which a
@@ -1335,7 +1347,11 @@ private:
     // drop the drag the moment the finger leaves the rect.
     const bool contactBegan = input.touchHeld && !contactHeld_;
     if (input.touchHeld) contactHeld_ = true;
-    if (input.touchReleased) contactHeld_ = false;
+    if (input.touchPressed) contactPressed_ = true;
+    if (input.touchReleased) {
+      contactHeld_ = false;
+      contactPressed_ = false;
+    }
     if (contactBegan) {
       active_ = findTouch(slot, input.touchX, input.touchY, InputDrag);
       lastDragX_ = -1;

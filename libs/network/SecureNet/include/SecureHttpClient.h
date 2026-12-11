@@ -208,6 +208,7 @@ class SecureHttpClient {
     _status = 0;
     _body.clear();
     _responseHeaders.clear();
+    _droppedHeaders.clear();
     _contentLength = 0;
     _haveContentLength = false;
     _bodyComplete = false;
@@ -255,7 +256,7 @@ class SecureHttpClient {
           break;
         }  // end of headers
         headerBytes += line.size();
-        if (headerBytes > 8192 || _responseHeaders.size() >= 64) {
+        if (headerBytes > 8192 || _responseHeaders.size() + _droppedHeaders.size() >= 64) {
           closeConnection();
           return -1;
         }
@@ -274,7 +275,12 @@ class SecureHttpClient {
         }
         // Any other cut header is dropped, not stored: callers (the plugin relay
         // forwards Set-Cookie) must never see a prefix as the complete value.
-        if (truncated) continue;
+        // Its name is kept, so getUniqueHeader still sees it as a duplicate.
+        if (truncated) {
+          if (std::find(_droppedHeaders.begin(), _droppedHeaders.end(), name) == _droppedHeaders.end())
+            _droppedHeaders.push_back(name);
+          continue;
+        }
         _responseHeaders.push_back(Header{name, value});
         if (name == "content-length") {
           _contentLength = static_cast<size_t>(strtoul(value.c_str(), nullptr, 10));
@@ -354,6 +360,9 @@ class SecureHttpClient {
   // the pointer stays valid only until begin(), another request, or destruction.
   const std::string* getUniqueHeader(const char* lowercaseName) const {
     if (!lowercaseName) return nullptr;
+    // A header dropped for length might have been another value: ambiguous.
+    for (const auto& dropped : _droppedHeaders)
+      if (dropped == lowercaseName) return nullptr;
     const std::string* value = nullptr;
     for (const auto& header : _responseHeaders) {
       if (header.name != lowercaseName) continue;
@@ -668,6 +677,8 @@ class SecureHttpClient {
   std::string _path;
   std::string _body;
   std::vector<Header> _responseHeaders;
+  // Names of response headers dropped for length (see GET); cleared per request.
+  std::vector<std::string> _droppedHeaders;
   uint16_t _port = 0;
   int _status = 0;
   size_t _contentLength = 0;

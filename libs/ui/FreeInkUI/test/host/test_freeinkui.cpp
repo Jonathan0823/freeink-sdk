@@ -404,6 +404,46 @@ void testDisabledSkipsTouch() {
   CHECK(!buffer.route(tap));
 }
 
+// A contact the host cancels is ignored to its release whether it arrived as
+// a hold or only as a press edge, and the buttons keep routing meanwhile.
+void testCancelledContactKeepsButtonsAndPressOnlyContacts() {
+  InteractionBuffer<8> buffer;
+  buffer.addInteraction(Interaction{Rect{0, 0, 100, 100}, 1, 0, InputTouch, StateNormal, 0});
+  buffer.addInteraction(Interaction{Rect{0, 0, 10, 10}, 2, 0, InputBack, StateNormal, 0});
+  InputSnapshot press;
+  press.touchPressed = true;
+  press.touchX = 50;
+  press.touchY = 50;
+  InputSnapshot release;
+  release.touchReleased = true;
+  release.touchX = 50;
+  release.touchY = 50;
+
+  // Press-only contact: its release must not tap the new layout.
+  buffer.route(press);
+  buffer.cancelContact();
+  CHECK(!buffer.route(release));
+  // The contact after it taps normally.
+  buffer.route(press);
+  CHECK_EQ(buffer.route(release).action, 1);
+
+  // Back while a cancelled finger is still down routes at once.
+  InputSnapshot held = press;
+  held.touchPressed = false;
+  held.touchHeld = true;
+  buffer.route(held);
+  buffer.cancelContact();
+  InputSnapshot backPress = held;
+  backPress.back = true;
+  CHECK_EQ(buffer.route(backPress).action, 2);
+  CHECK(!buffer.route(release));  // the cancelled release stays suppressed
+
+  // No contact at all: cancelling changes nothing.
+  buffer.cancelContact();
+  buffer.route(press);
+  CHECK_EQ(buffer.route(release).action, 1);
+}
+
 void testDragRouting() {
   InteractionBuffer<8> buffer;
   // 0: slider, 1: plain button below it.
@@ -1956,6 +1996,66 @@ void testListRtlMirrorsToggleSide() {
 
 // With a subtitle the switch follows the title band by default; with
 // toggleCenterOnRow it sits in the middle of the whole row, like the icon.
+// A row-centered toggle reaches into the subtitle line: the subtitle stops
+// short of it.
+void testListSubtitleClearsCenteredToggle() {
+  ListItem item{};
+  item.label = "Read";
+  item.subtitle = "a long subtitle that would run under the switch";
+  item.toggle = true;
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.rowHeight = 80;
+  props.toggleWidth = 38;
+  props.toggleHeight = 18;
+  props.sidePadding = 0;
+  props.toggleCenterOnRow = true;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  FakeDrawTarget draw;
+  InteractionBuffer<4> interactions;
+  Frame<4> frame(draw, device, input, interactions);
+  list(frame, Rect{0, 0, 480, 200}, props);
+  const Rect toggle = draw.ops[1].rect;
+  size_t texts = 0;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    if (draw.ops[i].kind != FakeDrawTarget::Op::Text) continue;
+    ++texts;
+    CHECK(draw.ops[i].rect.right() <= toggle.x);  // title and subtitle both
+  }
+  CHECK_EQ(texts, 2u);
+}
+
+// A section value keeps the right edge; the heading ends before it.
+void testListSectionValueReservesItsWidth() {
+  ListItem item{};
+  item.label = "Floss";
+  item.sectionHeading = "Overdue";
+  item.sectionValue = "12";
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.sidePadding = 0;
+  props.headerText.align = TextAlign::Right;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  FakeDrawTarget draw;
+  InteractionBuffer<4> interactions;
+  Frame<4> frame(draw, device, input, interactions);
+  list(frame, Rect{0, 0, 480, 200}, props);
+  const FakeDrawTarget::Op* heading = nullptr;
+  const FakeDrawTarget::Op* value = nullptr;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    if (draw.ops[i].kind != FakeDrawTarget::Op::Text) continue;
+    if (!heading) heading = &draw.ops[i];
+    else if (!value) value = &draw.ops[i];
+  }
+  CHECK(heading && value);
+  CHECK_EQ(value->rect.right(), heading->rect.x + 480);  // the full row, right-aligned
+  CHECK(heading->rect.right() <= value->rect.right() - 2 * draw.charWidth);  // "12" fits beside it
+}
+
 void testListToggleCenterOnRow() {
   ListItem item{};
   item.label = "Read";
@@ -4509,6 +4609,39 @@ void testHeaderLeadingButton() {
   CHECK_EQ(plain.count(), 0u);
 }
 
+// A button shifted left of the battery takes its room from the title too.
+void testHeaderTitleClearsShiftedTrailingButton() {
+  FakeDrawTarget draw;
+  draw.lineH = 16;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> interactions;
+  Frame<8> frame(draw, device, input, interactions);
+  HeaderProps props;
+  props.title = "A long right aligned library title";
+  props.titleText.align = TextAlign::Right;
+  props.trailingIcon = lucideDeleteIcon28();
+  props.trailingAction = 600;
+  props.trailingSize = 40;
+  props.minTouchSize = 0;
+  props.status.showBattery = true;
+  props.status.battery.glyphWidth = 30;
+  props.status.stripHeight = 16;
+  header(frame, Rect{0, 0, 480, 56}, props);
+  CHECK_EQ(interactions.count(), 1u);
+  const Rect btn = interactions.data()[0].rect;
+  bool sawTitle = false;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    const auto& op = draw.ops[i];
+    if (op.kind != FakeDrawTarget::Op::Text || op.rect.width <= 0) continue;
+    const bool overlapsY = op.rect.y < btn.bottom() && btn.y < op.rect.bottom();
+    if (!overlapsY || op.rect.x >= btn.right()) continue;  // the battery's own text sits right of it
+    sawTitle = true;
+    CHECK(op.rect.right() <= btn.x);
+  }
+  CHECK(sawTitle);
+}
+
 void testHeaderTrailingClearsSharedBattery() {
   FakeDrawTarget draw;
   DeviceContext device = makeDevice();
@@ -6180,6 +6313,9 @@ int main() {
   testListRtlMirrorsIconAndValueSides();
   testListRtlMirrorsToggleSide();
   testListToggleCenterOnRow();
+  testListSubtitleClearsCenteredToggle();
+  testListSectionValueReservesItsWidth();
+  testCancelledContactKeepsButtonsAndPressOnlyContacts();
   testButtonRegistersExpandedHit();
   testProgressBarClamps();
   testBatteryIndicator();
@@ -6231,6 +6367,7 @@ int main() {
   testKeyboardBottomHitOverflow();
   testHeaderLeadingButton();
   testHeaderTrailingClearsSharedBattery();
+  testHeaderTitleClearsShiftedTrailingButton();
   testScreenKeyboardUsesResponsiveHeight();
   testResponsiveKeyboardSizing();
   testKeyboardTypography();
