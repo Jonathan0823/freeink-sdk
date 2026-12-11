@@ -1,5 +1,7 @@
 #pragma once
 
+#include "X4ProTextAa.h"
+
 // UC8279 panel driver — Xteink X4 Pro production runs that ship an UltraChip
 // UC8279 (800x480) in place of the SSD1677. NOT the X3's UC8279d (792x528,
 // Uc8279Driver) — this variant has its own init (PSR 0x37/0x4D, stock-exact;
@@ -70,6 +72,7 @@ class Uc8279X4Driver : public PanelDriver {
   BusyPolarity busyPolarity() const override { return BusyPolarity::UcIdleHigh; }
   PanelGeometry geometry() const override;
 
+  void setReaderRefresh(bool reading) override { _readerRefresh = reading; }
   void begin(EpdBus& bus) override;
   void deepSleep(EpdBus& bus) override;
 
@@ -84,6 +87,7 @@ class Uc8279X4Driver : public PanelDriver {
   void displayWindow(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, uint16_t x, uint16_t y, uint16_t w,
                      uint16_t h, bool turnOff) override;
   bool supportsAsyncDisplay() const override { return true; }
+  bool grayRefreshInFlight() const override { return _pendingText; }
 
   void requestResync(uint8_t settlePasses) override;
   void skipInitialResync() override;
@@ -108,6 +112,8 @@ class Uc8279X4Driver : public PanelDriver {
   void beginGrayscale(EpdBus& bus, const uint8_t* fb, GrayscaleMode mode, RefreshMode fallback, bool turnOff) override;
   void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
+  void writeGrayscalePlaneStrip(EpdBus& bus, GrayPlane plane, const uint8_t* rows,
+                                uint16_t yStart, uint16_t numRows) override;
   void displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, const unsigned char* lut, bool factoryMode) override;
   void cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) override;
   // Base frame for a grayscale overlay. The periodic clean the reader asks for
@@ -119,6 +125,23 @@ class Uc8279X4Driver : public PanelDriver {
   void displayGrayscaleBase(EpdBus& bus, const uint8_t* fb, RefreshMode fallback, bool turnOff) override;
 
  private:
+  X4ProTextAa _textAa;
+  bool _readerRefresh = false;
+  // X4 Pro / X4C: registers, VCOM and one-pass text policy of stock firmware
+  // 26120701 (same as the UC8179 driver).
+  bool _s3Stock = false;
+  // VCOM_DC (0x82) holds the default 0x14 written at power-on; a refresh that
+  // writes its own value clears this so the next refresh restores it.
+  bool _vcomDefault = false;
+  // The panel's VCOM_DC, measured at the first power-on (X4 Pro / X4C).
+  uint8_t _vcomDc = 0x14;
+  bool _vcomMeasured = false;
+  TextPagePolicy _textPolicy;
+  uint8_t psr1() const { return _s3Stock ? 0x48 : _cfg.psr1; }
+  uint8_t pfs() const { return _s3Stock ? 0x00 : _cfg.pfs; }
+  uint8_t pll() const { return _s3Stock ? 0x09 : _cfg.pll; }
+  void displayTextPage(EpdBus& bus, bool turnOff);
+  void finishTextPage(EpdBus& bus);
   void initController(EpdBus& bus);
   void startBwRefresh(EpdBus& bus, bool fast);
   // Stream a framebuffer into a RAM plane: 0xFF padding for gates before the
@@ -130,7 +153,9 @@ class Uc8279X4Driver : public PanelDriver {
   // Stream (lhs XOR rhs) into a RAM plane with the same geometry/mirroring as
   // streamPlane (used to build absolute grayscale plane1 = plane0 ^ maskMsb).
   void streamPlaneXor(EpdBus& bus, uint8_t ramCmd, const uint8_t* lhs, const uint8_t* rhs, bool invert = false);
-  void powerOnIfNeeded(EpdBus& bus, const char* tag);
+  // PON if the panel is off, then the default VCOM_DC if it was overridden,
+  // unless this refresh brings its own (keepVcom).
+  void powerOnIfNeeded(EpdBus& bus, const char* tag, bool keepVcom = false);
   // Stock's non-flashing previous->current AA base transition (FUN_4214d4ac /
   // FUN_4214d3a0). DTM1 holds the previous page's B/W base, DTM2 the new one;
   // the UC8279_aa_prebw_mid settle waveform drives that transition without an OTP
@@ -172,6 +197,7 @@ class Uc8279X4Driver : public PanelDriver {
   bool _redriveAfterGray = false;
   // Async split state (see Uc8179Driver for the contract).
   bool _pendingRefresh = false;
+  bool _pendingText = false;  // one-pass text waveform started, not yet waited out
   bool _pendingTurnOff = false;
   bool _pendingPartial = false;
   // Set by displayWindow() for the duration of one refresh; consumed by
