@@ -479,6 +479,46 @@ void testDisabledSkipsTouch() {
   CHECK(!buffer.route(tap));
 }
 
+// A contact the host cancels is ignored to its release whether it arrived as
+// a hold or only as a press edge, and the buttons keep routing meanwhile.
+void testCancelledContactKeepsButtonsAndPressOnlyContacts() {
+  InteractionBuffer<8> buffer;
+  buffer.addInteraction(Interaction{Rect{0, 0, 100, 100}, 1, 0, InputTouch, StateNormal, 0});
+  buffer.addInteraction(Interaction{Rect{0, 0, 10, 10}, 2, 0, InputBack, StateNormal, 0});
+  InputSnapshot press;
+  press.touchPressed = true;
+  press.touchX = 50;
+  press.touchY = 50;
+  InputSnapshot release;
+  release.touchReleased = true;
+  release.touchX = 50;
+  release.touchY = 50;
+
+  // Press-only contact: its release must not tap the new layout.
+  buffer.route(press);
+  buffer.cancelContact();
+  CHECK(!buffer.route(release));
+  // The contact after it taps normally.
+  buffer.route(press);
+  CHECK_EQ(buffer.route(release).action, 1);
+
+  // Back while a cancelled finger is still down routes at once.
+  InputSnapshot held = press;
+  held.touchPressed = false;
+  held.touchHeld = true;
+  buffer.route(held);
+  buffer.cancelContact();
+  InputSnapshot backPress = held;
+  backPress.back = true;
+  CHECK_EQ(buffer.route(backPress).action, 2);
+  CHECK(!buffer.route(release));  // the cancelled release stays suppressed
+
+  // No contact at all: cancelling changes nothing.
+  buffer.cancelContact();
+  buffer.route(press);
+  CHECK_EQ(buffer.route(release).action, 1);
+}
+
 void testDragRouting() {
   InteractionBuffer<8> buffer;
   // 0: slider, 1: plain button below it.
@@ -527,6 +567,26 @@ void testDragRouting() {
   tapRelease.touchReleased = true;
   tapRelease.touchX = 100;  // classifier reports where the contact began
   tapRelease.touchY = 20;
+  CHECK_EQ(buffer.route(tapRelease).dragPermille, 750);
+
+  // A cancelled contact (the layout went away mid-drag) routes nothing until
+  // its release, and the release commits nothing either: neither the stale
+  // drag nor a tap at the release point.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).action, 1);
+  buffer.cancelContact();
+  CHECK_EQ(buffer.activeIndex(), -1);
+  CHECK(!buffer.route(contactAt(150, 20)));
+  CHECK(!buffer.route(tapRelease));
+  // The next contact routes normally again.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).dragPermille, 500);
+  CHECK_EQ(buffer.route(tapRelease).dragPermille, 500);
+
+  // A cancelled contact whose release the host could not route (its gate was
+  // closed) must not swallow the next contact.
+  CHECK_EQ(buffer.route(contactAt(100, 20)).action, 1);
+  buffer.cancelContact();
+  buffer.endContactUnrouted();
+  CHECK_EQ(buffer.route(contactAt(150, 20)).dragPermille, 750);
   CHECK_EQ(buffer.route(tapRelease).dragPermille, 750);
 
   // The landing point decides, not the live one: a contact beginning off the
@@ -2064,6 +2124,105 @@ void testListValueIconSlot() {
   FakeDrawTarget withValue;
   draw(withValue);
   CHECK_EQ(withValue.countKind(FakeDrawTarget::Op::Bitmap), 0u);
+}
+
+// A row-centered toggle reaches into the subtitle line: the subtitle stops
+// short of it.
+void testListSubtitleClearsCenteredToggle() {
+  ListItem item{};
+  item.label = "Read";
+  item.subtitle = "a long subtitle that would run under the switch";
+  item.toggle = true;
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.rowHeight = 80;
+  props.toggleWidth = 38;
+  props.toggleHeight = 18;
+  props.sidePadding = 0;
+  props.toggleCenterOnRow = true;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  FakeDrawTarget draw;
+  InteractionBuffer<4> interactions;
+  Frame<4> frame(draw, device, input, interactions);
+  list(frame, Rect{0, 0, 480, 200}, props);
+  const Rect toggle = draw.ops[1].rect;
+  size_t texts = 0;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    if (draw.ops[i].kind != FakeDrawTarget::Op::Text) continue;
+    ++texts;
+    CHECK(draw.ops[i].rect.right() <= toggle.x);  // title and subtitle both
+  }
+  CHECK_EQ(texts, 2u);
+}
+
+// A section value keeps the right edge; the heading ends before it.
+void testListSectionValueReservesItsWidth() {
+  ListItem item{};
+  item.label = "Floss";
+  item.sectionHeading = "Overdue";
+  item.sectionValue = "12";
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.sidePadding = 0;
+  props.headerText.align = TextAlign::Right;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  FakeDrawTarget draw;
+  InteractionBuffer<4> interactions;
+  Frame<4> frame(draw, device, input, interactions);
+  list(frame, Rect{0, 0, 480, 200}, props);
+  const FakeDrawTarget::Op* heading = nullptr;
+  const FakeDrawTarget::Op* value = nullptr;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    if (draw.ops[i].kind != FakeDrawTarget::Op::Text) continue;
+    if (!heading) heading = &draw.ops[i];
+    else if (!value) value = &draw.ops[i];
+  }
+  CHECK(heading && value);
+  CHECK_EQ(value->rect.right(), heading->rect.x + 480);  // the full row, right-aligned
+  CHECK(heading->rect.right() <= value->rect.right() - 2 * draw.charWidth);  // "12" fits beside it
+}
+
+// With a subtitle the switch follows the title band by default; with
+// toggleCenterOnRow it sits in the middle of the whole row, like the icon.
+void testListToggleCenterOnRow() {
+  ListItem item{};
+  item.label = "Read";
+  item.subtitle = "3 day streak";
+  item.toggle = true;
+
+  ListProps props;
+  props.items = &item;
+  props.count = 1;
+  props.rowHeight = 80;
+  props.toggleWidth = 38;
+  props.toggleHeight = 18;
+  props.sidePadding = 0;
+
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  auto toggleY = [&](bool centerOnRow, int16_t &rowY, int16_t &rowH) {
+    props.toggleCenterOnRow = centerOnRow;
+    FakeDrawTarget draw;
+    InteractionBuffer<4> interactions;
+    Frame<4> frame(draw, device, input, interactions);
+    list(frame, Rect{0, 0, 480, 200}, props);
+    CHECK(draw.opCount >= 2);
+    rowY = draw.ops[0].rect.y;
+    rowH = draw.ops[0].rect.height;
+    // The toggle track is the first Fill after the row background fill.
+    CHECK_EQ(draw.ops[1].kind, FakeDrawTarget::Op::Fill);
+    CHECK_EQ(draw.ops[1].rect.height, 18);
+    return draw.ops[1].rect.y;
+  };
+  int16_t rowY = 0, rowH = 0;
+  const int16_t bandY = toggleY(false, rowY, rowH);
+  const int16_t centeredY = toggleY(true, rowY, rowH);
+  CHECK_EQ(centeredY, static_cast<int16_t>(rowY + (rowH - 18) / 2));
+  CHECK(bandY < centeredY);  // the title band sits above the subtitle
 }
 
 void testButtonRegistersExpandedHit() {
@@ -4588,6 +4747,67 @@ void testHeaderLeadingButton() {
   CHECK_EQ(plain.count(), 0u);
 }
 
+// A button shifted left of the battery takes its room from the title too.
+void testHeaderTitleClearsShiftedTrailingButton() {
+  FakeDrawTarget draw;
+  draw.lineH = 16;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> interactions;
+  Frame<8> frame(draw, device, input, interactions);
+  HeaderProps props;
+  props.title = "A long right aligned library title";
+  props.titleText.align = TextAlign::Right;
+  props.trailingIcon = lucideDeleteIcon28();
+  props.trailingAction = 600;
+  props.trailingSize = 40;
+  props.minTouchSize = 0;
+  props.status.showBattery = true;
+  props.status.battery.glyphWidth = 30;
+  props.status.stripHeight = 16;
+  header(frame, Rect{0, 0, 480, 56}, props);
+  CHECK_EQ(interactions.count(), 1u);
+  const Rect btn = interactions.data()[0].rect;
+  bool sawTitle = false;
+  for (size_t i = 0; i < draw.opCount; ++i) {
+    const auto& op = draw.ops[i];
+    if (op.kind != FakeDrawTarget::Op::Text || op.rect.width <= 0) continue;
+    const bool overlapsY = op.rect.y < btn.bottom() && btn.y < op.rect.bottom();
+    if (!overlapsY || op.rect.x >= btn.right()) continue;  // the battery's own text sits right of it
+    sawTitle = true;
+    CHECK(op.rect.right() <= btn.x);
+  }
+  CHECK(sawTitle);
+}
+
+void testHeaderTrailingClearsSharedBattery() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+
+  const auto trailingRect = [&](const int16_t stripHeight) {
+    InteractionBuffer<8> interactions;
+    Frame<8> frame(draw, device, input, interactions);
+    HeaderProps props;
+    props.title = "Library";
+    props.trailingIcon = lucideDeleteIcon28();
+    props.trailingAction = 600;
+    props.trailingSize = 40;
+    props.minTouchSize = 0;
+    props.status.showBattery = true;
+    props.status.battery.glyphWidth = 30;
+    props.status.stripHeight = stripHeight;
+    header(frame, Rect{0, 0, 480, 56}, props);
+    CHECK_EQ(interactions.count(), 1u);
+    return interactions.data()[0].rect;
+  };
+
+  // Battery in the headroom above the row: the button keeps the right edge.
+  CHECK_EQ(trailingRect(0).right(), static_cast<int16_t>(480 - 12));
+  // One-row band: the button sits left of the battery (inset 6 + 32 reserve + 8 gap).
+  CHECK(trailingRect(56).right() <= static_cast<int16_t>(480 - 6 - 32 - 8));
+}
+
 void testScreenKeyboardUsesResponsiveHeight() {
   FakeDrawTarget draw;
   DeviceContext device{800, 480};
@@ -6255,6 +6475,10 @@ int main() {
   testListRtlMirrorsIconAndValueSides();
   testListRtlMirrorsToggleSide();
   testListValueIconSlot();
+  testListToggleCenterOnRow();
+  testListSubtitleClearsCenteredToggle();
+  testListSectionValueReservesItsWidth();
+  testCancelledContactKeepsButtonsAndPressOnlyContacts();
   testButtonRegistersExpandedHit();
   testProgressBarClamps();
   testBatteryIndicator();
@@ -6305,6 +6529,8 @@ int main() {
   testTouchHoldRouter();
   testKeyboardBottomHitOverflow();
   testHeaderLeadingButton();
+  testHeaderTrailingClearsSharedBattery();
+  testHeaderTitleClearsShiftedTrailingButton();
   testScreenKeyboardUsesResponsiveHeight();
   testResponsiveKeyboardSizing();
   testKeyboardTypography();

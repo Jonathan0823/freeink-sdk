@@ -1173,6 +1173,30 @@ public:
   // the flash state below.
   int16_t activeIndex() const { return active_; }
 
+  // Ends the current contact's binding: call when the published layout stops
+  // matching the screen (routing closed for a rotation or a state reset). A
+  // contact still held is ignored up to and including its release, so a drag
+  // bound to the old layout can't commit onto whatever element now holds its
+  // index, and its release can't land as a tap on the new layout.
+  void cancelContact() {
+    active_ = -1;
+    lastDragX_ = -1;
+    // A press-only contact (touchPressed without touchHeld) is down too.
+    if (contactHeld_ || contactPressed_)
+      discardUntilRelease_ = true;
+  }
+
+  // A release the host could not route (its routing gate was closed) still
+  // ends the contact: without this a cancelled contact would swallow the
+  // next touch as well.
+  void endContactUnrouted() {
+    active_ = -1;
+    lastDragX_ = -1;
+    contactHeld_ = false;
+    contactPressed_ = false;
+    discardUntilRelease_ = false;
+  }
+
   // Tap flash: mark one action/value for the frame(s) that follow a
   // dispatched tap, so the tapped element paints a gray acknowledgment (the
   // focused style's light-gray dither) in the same refresh that shows the
@@ -1204,12 +1228,16 @@ private:
   int16_t active_ = -1;
   // Mirrors the last routed frame's contact, so its opening frame is visible.
   bool contactHeld_ = false;
+  // A contact reported by touchPressed and not yet released.
+  bool contactPressed_ = false;
   // Last x a bound drag dispatched from, -1 until the contact drags. A
   // released drag commits from here: the release edge itself carries either
   // the tap classifier's touch-DOWN point (contacts under the swipe
   // threshold) or off-target -1,-1 coords, so routing the release like a tap
   // snaps the value back to where the drag STARTED (or drops it entirely).
   int16_t lastDragX_ = -1;
+  // Set by cancelContact() while a contact is held; cleared on its release.
+  bool discardUntilRelease_ = false;
   ActionId flashAction_ = NO_ACTION; // tap-flash target (see setFlash)
   int16_t flashValue_ = 0;
 
@@ -1292,9 +1320,26 @@ private:
                        interaction.state};
   }
 
-  ActionEvent routeAgainst(uint8_t slot, const InputSnapshot &input) {
+  ActionEvent routeAgainst(uint8_t slot, const InputSnapshot &frameInput) {
     ActionEvent event{};
     const size_t slotCount = count_[slot];
+
+    // A contact cancelled mid-gesture routes no touch, release included; the
+    // buttons and focus keys in the same frame still route.
+    InputSnapshot input = frameInput;
+    if (discardUntilRelease_) {
+      if (input.touchReleased) {
+        discardUntilRelease_ = false;
+        contactHeld_ = false;
+        contactPressed_ = false;
+      }
+      input.touchReleased = false;
+      input.touchPressed = false;
+      input.touchHeld = false;
+      input.longPress = false;
+      input.swipeLeft = false;
+      input.swipeRight = false;
+    }
 
     // touchPressed is gated on the contact first reading as a tap, which a
     // fast drag never is. Bind on the frame the contact begins, at the point
@@ -1310,7 +1355,11 @@ private:
     // drop the drag the moment the finger leaves the rect.
     const bool contactBegan = input.touchHeld && !contactHeld_;
     if (input.touchHeld) contactHeld_ = true;
-    if (input.touchReleased) contactHeld_ = false;
+    if (input.touchPressed) contactPressed_ = true;
+    if (input.touchReleased) {
+      contactHeld_ = false;
+      contactPressed_ = false;
+    }
     if (contactBegan) {
       active_ = findTouch(slot, input.touchX, input.touchY, InputDrag);
       lastDragX_ = -1;

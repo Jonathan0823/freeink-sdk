@@ -201,10 +201,14 @@ void header(Frame<MaxInteractions>& frame, Rect rect, const HeaderProps& props) 
           frame.target().measureText(props.trailingText.font, props.trailingLabel, props.trailingText);
       btnW = static_cast<int16_t>(labelSize.width + 20 + (trailing ? trailing.width + 4 : 0));
     }
-    // The battery sits in the corner headroom above this row, so the
-    // trailing buttons keep the right edge.
-    const int16_t trailingAnchor = static_cast<int16_t>(rect.right() - 12);
+    // The battery usually sits in the corner headroom above this row, so the
+    // trailing buttons keep the right edge. When the buttons share the status
+    // strip (a one-row band), they move left of a right-hand battery instead.
     const int16_t trailingY = static_cast<int16_t>(rect.y + 4 + props.actionOffsetY);
+    const bool besideBattery = status.showBattery && !status.batteryLeft && trailingY < rect.y + statusStripH;
+    const int16_t trailingAnchor = besideBattery
+                                       ? static_cast<int16_t>(rect.right() - statusInset - batteryReserve - 8)
+                                       : static_cast<int16_t>(rect.right() - 12);
     ButtonProps action;
     action.label = props.trailingLabel;
     action.icon = trailing;
@@ -229,6 +233,12 @@ void header(Frame<MaxInteractions>& frame, Rect rect, const HeaderProps& props) 
     }
     if (!centeredTitle) {
       content.width = static_cast<int16_t>(content.width - btnW - (hasAdjacentTrailing ? btnH + 4 : 0) - 8);
+      // Beside a battery the buttons sit further left than that: end the
+      // title 8 px before the leftmost one.
+      const int16_t buttonsLeft =
+          static_cast<int16_t>(trailingAnchor - btnW - (hasAdjacentTrailing ? btnH + 4 : 0));
+      const int16_t maxWidth = static_cast<int16_t>(buttonsLeft - 8 - content.x);
+      if (maxWidth < content.width) content.width = maxWidth < 0 ? 0 : maxWidth;
     }
   }
 

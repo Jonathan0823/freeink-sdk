@@ -31,6 +31,11 @@ struct ListItem {
   const char *sectionHeading = nullptr;
   // Emphasize this label without changing row interactivity or list-wide bold text.
   bool bold = false;
+  // Emphasize this row's subtitle without changing list-wide subtitle text.
+  bool subtitleBold = false;
+  // Optional right-aligned text in the section heading row (for example a
+  // count), drawn in the heading style. Ignored without sectionHeading.
+  const char *sectionValue = nullptr;
   // Icon in the value slot (a status mark such as "downloaded"), drawn in the
   // row's foreground ink so it inverts with selection. Used only when neither
   // toggle nor value is set. The bitmap must outlive the list() call.
@@ -191,6 +196,10 @@ struct ListProps {
   int16_t rowPaddingY = -1;
   // Draw toggle rows as outlined boxes with an inset fill when checked.
   bool toggleCheckbox = false;
+  // Vertically center the toggle on the whole row (label + subtitle), like
+  // the icon, instead of on the label's title band. Off by default: settings
+  // rows keep the switch level with their title.
+  bool toggleCenterOnRow = false;
 };
 
 // Stateful companion to the immediate-mode list helpers in FreeInkUICore.h:
@@ -494,10 +503,12 @@ inline ListRowLayout measureListRow(const DrawTarget &target, AssetResolver *ass
         target, item.label, labelStyle, result.labelWidth).height / labelLh);
     if (lines > 1) result.labelLines = static_cast<uint8_t>(lines);
   }
-  const int16_t subLh = item.subtitle ? target.lineHeight(props.subtitleText.font) : 0;
+  TextStyle subtitleStyle = props.subtitleText;
+  subtitleStyle.bold = subtitleStyle.bold || item.subtitleBold;
+  const int16_t subLh = item.subtitle ? target.lineHeight(subtitleStyle.font) : 0;
   if (item.subtitle) {
-    result.subtitleHeight = props.subtitleText.maxLines > 1
-        ? measureWrappedText(target, item.subtitle, props.subtitleText, contentWidth).height : subLh;
+    result.subtitleHeight = subtitleStyle.maxLines > 1
+        ? measureWrappedText(target, item.subtitle, subtitleStyle, contentWidth).height : subLh;
   }
   const int16_t valueHeight = item.toggle ? (props.toggleHeight < 12 ? 12 : props.toggleHeight)
       : item.value     ? target.lineHeight(props.valueText.font)
@@ -526,18 +537,21 @@ inline ListRowLayout measureListRow(const DrawTarget &target, AssetResolver *ass
 // The value slot of a row: a toggle, a value string, or a value icon. Out of
 // line because list() is a template, and each instantiation would otherwise
 // carry its own copy of this drawing.
+// `content` is the whole row: a toggle centers on it with toggleCenterOnRow.
 __attribute__((noinline)) inline void drawListValueSlot(DrawTarget &target, const ListItem &item,
                                                         const ListProps &props, const ListRowLayout &layout,
-                                                        const BoxStyle &style, const Rect band) {
+                                                        const BoxStyle &style, const Rect band,
+                                                        const Rect content) {
   if (item.toggle) {
     const int16_t togW = props.toggleWidth < 18 ? 18 : props.toggleWidth;
     const int16_t togH = props.toggleHeight < 12 ? 12 : props.toggleHeight;
     const int16_t togX = props.rtl
         ? static_cast<int16_t>(band.x + props.valueInset)
         : static_cast<int16_t>(band.x + band.width - togW - props.valueInset);
+    const Rect &togSpan = props.toggleCenterOnRow ? content : band;
     Rect toggleRect{
         togX,
-        static_cast<int16_t>(band.y + (band.height - togH) / 2), togW, togH};
+        static_cast<int16_t>(togSpan.y + (togSpan.height - togH) / 2), togW, togH};
     // The switch draws in row-foreground ink with the foreground's opposite
     // as "paper", so it inverts along with the row when selected.
     const Paint fg = style.foreground;
@@ -767,7 +781,22 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       Rect headerRow{static_cast<int16_t>(rowArea.x + sidePad), cursorY,
                      static_cast<int16_t>(rowArea.width - sidePad * 2),
                      headerLh};
-      frame.target().text(headerRow, item.sectionHeading, props.headerText);
+      if (item.sectionValue && item.sectionValue[0]) {
+        // The value keeps the right edge; the heading gets what is left of
+        // the row, so neither a right-aligned nor a long heading runs into it.
+        TextStyle valueStyle = props.headerText;
+        valueStyle.align = TextAlign::Right;
+        const int16_t valueW = frame.target()
+                                   .measureText(valueStyle.font, item.sectionValue, valueStyle)
+                                   .width;
+        int16_t headingW = static_cast<int16_t>(headerRow.width - valueW - props.textGap);
+        if (headingW < 0) headingW = 0;
+        frame.target().text(Rect{headerRow.x, headerRow.y, headingW, headerRow.height},
+                            item.sectionHeading, props.headerText);
+        frame.target().text(headerRow, item.sectionValue, valueStyle);
+      } else {
+        frame.target().text(headerRow, item.sectionHeading, props.headerText);
+      }
       if (props.headerUnderline) {
         frame.target().fill(Rect{headerRow.x,
                                  static_cast<int16_t>(cursorY + headerLh + 2),
@@ -851,7 +880,7 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       // The preview takes taps on the part of it that is on screen.
       if (partial)
         hit.height = static_cast<int16_t>(rowArea.bottom() - row.y);
-      frame.hit(hit, props.action, item.actionValue, partial ? InputTouch : props.inputMask, hitState);
+      frame.hit(hit, props.action, item.actionValue, partial ? static_cast<uint16_t>(InputTouch) : props.inputMask, hitState);
       if (revealed)
         frame.hit(actionRect, reveal->action, item.actionValue,
                   InputTouch, StateNormal);
@@ -921,7 +950,13 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     // RTL: the value/toggle slot moves to the band's leading (left) edge and
     // the label fills whatever remains on the trailing (right) edge, next to
     // the icon -- computed below via labelX once the slot width is known.
-    drawListValueSlot(frame.target(), item, props, layout, style, band);
+    drawListValueSlot(frame.target(), item, props, layout, style, band, content);
+    // A row-centered toggle reaches into the subtitle line: keep the subtitle clear of it.
+    int16_t subtitleReserve = 0;
+    if (item.toggle && props.toggleCenterOnRow) {
+      const int16_t togW = props.toggleWidth < 18 ? 18 : props.toggleWidth;
+      subtitleReserve = static_cast<int16_t>(togW + props.valueInset + props.textGap);
+    }
     int16_t labelX = band.x;
     int16_t availW = layout.labelWidth;
     if (props.rtl)
@@ -932,11 +967,17 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     if (item.subtitle) {
       frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
                           labelStyle);
+      const int16_t subW = static_cast<int16_t>(content.width - subtitleReserve);
+      const int16_t subX = props.rtl
+          ? static_cast<int16_t>(content.x + subtitleReserve)
+          : content.x;
       frame.target().text(
-          Rect{content.x, static_cast<int16_t>(band.y + band.height),
-               content.width, subH},
+          Rect{subX, static_cast<int16_t>(band.y + band.height),
+               subW, subH},
           item.subtitle,
-          textStyleWithForeground(props.subtitleText, style.foreground));
+          textStyleWithForeground(
+              [&] { TextStyle s = props.subtitleText; s.bold = s.bold || item.subtitleBold; return s; }(),
+              style.foreground));
     } else {
       if (props.centerSingleLine)
         labelStyle.align = TextAlign::Center;
