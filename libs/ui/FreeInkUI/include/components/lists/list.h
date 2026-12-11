@@ -33,6 +33,9 @@ struct ListItem {
   bool bold = false;
   // Emphasize this row's subtitle without changing list-wide subtitle text.
   bool subtitleBold = false;
+  // Cross the label out (a done item): a line through each drawn line of the
+  // label's text, in its ink. The subtitle is left as it is.
+  bool strikethrough = false;
   // Optional right-aligned text in the section heading row (for example a
   // count), drawn in the heading style. Ignored without sectionHeading.
   const char *sectionValue = nullptr;
@@ -983,6 +986,19 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
         labelStyle.align = TextAlign::Center;
       frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
                           labelStyle);
+    }
+    if (item.strikethrough && item.label && availW > 0) {
+      // layoutText places the runs exactly where text() drew them.
+      const int16_t strikeH = static_cast<int16_t>(
+          frame.target().lineHeight(labelStyle.font) >= 24 ? 2 : 1);
+      layoutText(frame.target(), Rect{labelX, band.y, availW, band.height},
+                 item.label, labelStyle, [&](const char *, const Rect run) {
+                   frame.target().fill(
+                       Rect{run.x,
+                            static_cast<int16_t>(run.y + run.height * 11 / 20),
+                            run.width, strikeH},
+                       style.foreground);
+                 });
     }
 
     if (!partial && props.selectedIndex == static_cast<int16_t>(i) &&

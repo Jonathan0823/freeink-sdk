@@ -2186,6 +2186,41 @@ void testListSectionValueReservesItsWidth() {
   CHECK(heading->rect.right() <= value->rect.right() - 2 * draw.charWidth);  // "12" fits beside it
 }
 
+// A struck-through label gets a line across each drawn line of its text, in
+// the label's ink; an unstruck label gets none.
+void testListStrikethroughCrossesTheLabel() {
+  for (const bool struck : {true, false}) {
+    ListItem item{};
+    item.label = "Done";
+    item.strikethrough = struck;
+    ListProps props;
+    props.items = &item;
+    props.count = 1;
+    props.sidePadding = 0;
+    DeviceContext device = makeDevice();
+    InputSnapshot input;
+    FakeDrawTarget draw;
+    InteractionBuffer<4> interactions;
+    Frame<4> frame(draw, device, input, interactions);
+    list(frame, Rect{0, 0, 480, 200}, props);
+    const FakeDrawTarget::Op* label = nullptr;
+    size_t strikes = 0;
+    for (size_t i = 0; i < draw.opCount; ++i) {
+      const FakeDrawTarget::Op& op = draw.ops[i];
+      if (op.kind == FakeDrawTarget::Op::Text) label = &op;
+      else if (label && op.kind == FakeDrawTarget::Op::Fill) {
+        ++strikes;
+        CHECK_EQ(op.rect.x, label->rect.x);
+        CHECK_EQ(op.rect.width, 4 * draw.charWidth);  // the text, not the slot
+        CHECK(op.rect.y > label->rect.y && op.rect.bottom() < label->rect.bottom());
+        CHECK_EQ(op.color, label->color);
+      }
+    }
+    CHECK(label != nullptr);
+    CHECK_EQ(strikes, struck ? 1u : 0u);
+  }
+}
+
 // With a subtitle the switch follows the title band by default; with
 // toggleCenterOnRow it sits in the middle of the whole row, like the icon.
 void testListToggleCenterOnRow() {
@@ -6478,6 +6513,7 @@ int main() {
   testListToggleCenterOnRow();
   testListSubtitleClearsCenteredToggle();
   testListSectionValueReservesItsWidth();
+  testListStrikethroughCrossesTheLabel();
   testCancelledContactKeepsButtonsAndPressOnlyContacts();
   testButtonRegistersExpandedHit();
   testProgressBarClamps();
