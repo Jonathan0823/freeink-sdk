@@ -31,6 +31,11 @@ struct ListItem {
   const char *sectionHeading = nullptr;
   // Emphasize this label without changing row interactivity or list-wide bold text.
   bool bold = false;
+  // Emphasize this row's subtitle without changing list-wide subtitle text.
+  bool subtitleBold = false;
+  // Optional right-aligned text in the section heading row (for example a
+  // count), drawn in the heading style. Ignored without sectionHeading.
+  const char *sectionValue = nullptr;
 };
 
 struct ListNav;
@@ -487,10 +492,12 @@ inline ListRowLayout measureListRow(const DrawTarget &target, AssetResolver *ass
         target, item.label, labelStyle, result.labelWidth).height / labelLh);
     if (lines > 1) result.labelLines = static_cast<uint8_t>(lines);
   }
-  const int16_t subLh = item.subtitle ? target.lineHeight(props.subtitleText.font) : 0;
+  TextStyle subtitleStyle = props.subtitleText;
+  subtitleStyle.bold = subtitleStyle.bold || item.subtitleBold;
+  const int16_t subLh = item.subtitle ? target.lineHeight(subtitleStyle.font) : 0;
   if (item.subtitle) {
-    result.subtitleHeight = props.subtitleText.maxLines > 1
-        ? measureWrappedText(target, item.subtitle, props.subtitleText, contentWidth).height : subLh;
+    result.subtitleHeight = subtitleStyle.maxLines > 1
+        ? measureWrappedText(target, item.subtitle, subtitleStyle, contentWidth).height : subLh;
   }
   const int16_t valueHeight = item.toggle ? (props.toggleHeight < 12 ? 12 : props.toggleHeight)
       : (item.value ? target.lineHeight(props.valueText.font) : 0);
@@ -691,6 +698,11 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
                      static_cast<int16_t>(rowArea.width - sidePad * 2),
                      headerLh};
       frame.target().text(headerRow, item.sectionHeading, props.headerText);
+      if (item.sectionValue && item.sectionValue[0]) {
+        TextStyle valueStyle = props.headerText;
+        valueStyle.align = TextAlign::Right;
+        frame.target().text(headerRow, item.sectionValue, valueStyle);
+      }
       if (props.headerUnderline) {
         frame.target().fill(Rect{headerRow.x,
                                  static_cast<int16_t>(cursorY + headerLh + 2),
@@ -914,7 +926,9 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
           Rect{content.x, static_cast<int16_t>(band.y + band.height),
                content.width, subH},
           item.subtitle,
-          textStyleWithForeground(props.subtitleText, style.foreground));
+          textStyleWithForeground(
+              [&] { TextStyle s = props.subtitleText; s.bold = s.bold || item.subtitleBold; return s; }(),
+              style.foreground));
     } else {
       if (props.centerSingleLine)
         labelStyle.align = TextAlign::Center;
